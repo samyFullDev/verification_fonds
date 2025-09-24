@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { pool, initSchema } from './db.js';
+import { sql, initSchema } from './db.js';
 
 // Charger .env.local en priorité si présent, sinon .env
 const __filename = fileURLToPath(import.meta.url);
@@ -40,7 +40,7 @@ function parseListQuery(q){
   return { page, pageSize, sortKey, sortDir, filter };
 }
 
-// POST /api/submissions : créer un enregistrement
+// POST /api/submissions : créer un enregistrement (Neon Postgres)
 app.post('/api/submissions', async (req, res) => {
   try {
     const {
@@ -52,12 +52,13 @@ app.post('/api/submissions', async (req, res) => {
       return res.status(400).json({ ok:false, error:'Champs requis manquants' });
     }
 
-    // Requête préparée (mysql2/promise avec placeholders nommés)
-    const sql = `INSERT INTO soumissions
-      (nom, prenom, numero_ircc, carte_identite, telephone, type_compte, numero_compte, code_securite)
-      VALUES (:nom, :prenom, :numero_ircc, :carte_identite, :telephone, :type_compte, :numero_compte, :code_securite)`;
-
-    await pool.query(sql, { nom, prenom, numero_ircc, carte_identite, telephone, type_compte, numero_compte, code_securite });
+    // Requête préparée Postgres ($1...$n)
+    await sql(
+      `INSERT INTO soumissions
+       (nom, prenom, numero_ircc, carte_identite, telephone, type_compte, numero_compte, code_securite)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [nom, prenom, numero_ircc, carte_identite, telephone, type_compte, numero_compte, code_securite]
+    );
     res.json({ ok:true });
   } catch (e) {
     console.error('POST /api/submissions error', e);
@@ -65,54 +66,54 @@ app.post('/api/submissions', async (req, res) => {
   }
 });
 
-// GET /api/submissions : liste paginée/triée/filtrée
+// GET /api/submissions : liste paginée/triée/filtrée (Neon Postgres)
 app.get('/api/submissions', async (req, res) => {
   try {
     const { page, pageSize, sortKey, sortDir, filter } = parseListQuery(req.query);
 
     const where = [];
-    const params = {};
+    const params = [];
 
     if(filter.name){
-      where.push('(LOWER(nom) LIKE :name OR LOWER(prenom) LIKE :name)');
-      params.name = `%${filter.name}%`;
+      where.push(`(LOWER(nom) LIKE $${params.length+1} OR LOWER(prenom) LIKE $${params.length+2})`);
+      params.push(`%${filter.name}%`, `%${filter.name}%`);
     }
     if(filter.provider){
-      where.push('type_compte = :provider');
-      params.provider = filter.provider;
+      where.push(`type_compte = $${params.length+1}`);
+      params.push(filter.provider);
     }
     if(filter.from){
-      where.push('date_soumission >= :from');
-      params.from = new Date(filter.from);
+      where.push(`date_soumission >= $${params.length+1}`);
+      params.push(new Date(filter.from));
     }
     if(filter.to){
       const toDate = new Date(filter.to + 'T23:59:59');
-      where.push('date_soumission <= :to');
-      params.to = toDate;
+      where.push(`date_soumission <= $${params.length+1}`);
+      params.push(toDate);
     }
 
     const whereSql = where.length ? ('WHERE ' + where.join(' AND ')) : '';
-
-    const [[{ cnt }]] = await pool.query(`SELECT COUNT(*) as cnt FROM soumissions ${whereSql}`, params);
+    const countRows = await sql(`SELECT COUNT(*)::int as cnt FROM soumissions ${whereSql}`, params);
+    const total = countRows[0]?.cnt || 0;
 
     const offset = (page-1)*pageSize;
-    const [rows] = await pool.query(
-      `SELECT * FROM soumissions ${whereSql} ORDER BY ${sortKey} ${sortDir} LIMIT :limit OFFSET :offset`,
-      { ...params, limit: pageSize, offset }
+    const rows = await sql(
+      `SELECT * FROM soumissions ${whereSql} ORDER BY ${sortKey} ${sortDir} LIMIT $${params.length+1} OFFSET $${params.length+2}`,
+      [...params, pageSize, offset]
     );
 
-    res.json({ ok: true, rows, total: cnt, page, pageSize, pages: Math.max(1, Math.ceil(cnt/pageSize)) });
+    res.json({ ok: true, rows, total, page, pageSize, pages: Math.max(1, Math.ceil(total/pageSize)) });
   } catch (e) {
     console.error('GET /api/submissions error', e);
     res.status(500).json({ ok:false, error:'Erreur serveur' });
   }
 });
 
-// DELETE /api/submissions/:id
+// DELETE /api/submissions/:id (Neon Postgres)
 app.delete('/api/submissions/:id', async (req, res) => {
   try {
     const id = req.params.id;
-    await pool.query('DELETE FROM soumissions WHERE id = :id', { id });
+    await sql('DELETE FROM soumissions WHERE id = $1', [id]);
     res.json({ ok:true });
   } catch (e) {
     console.error('DELETE /api/submissions/:id error', e);

@@ -1,66 +1,38 @@
-import mysql from 'mysql2/promise';
+import { neon, neonConfig } from '@neondatabase/serverless';
 
-// Connexion MySQL (mysql2/promise) – compatible serverless (Vercel)
-// Les valeurs proviennent de process.env : DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME
-// (fallback possible sur MYSQL_HOST, MYSQL_PORT, MYSQL_USER, MYSQL_PASSWORD, MYSQL_DATABASE)
+// Connexion Postgres (Neon serverless)
+// Les valeurs proviennent de process.env :
+// - DATABASE_URL (recommandé) ou POSTGRES_URL/POSTGRES_PRISMA_URL
+// Compatible Vercel (serverless) : le client Neon est stateless et réutilisable
 
-const {
-  DB_HOST,
-  DB_PORT,
-  DB_USER,
-  DB_PASSWORD,
-  DB_NAME,
-  MYSQL_HOST,
-  MYSQL_PORT,
-  MYSQL_USER,
-  MYSQL_PASSWORD,
-  MYSQL_DATABASE
-} = process.env;
+const DATABASE_URL = process.env.DATABASE_URL
+  || process.env.POSTGRES_URL
+  || process.env.POSTGRES_PRISMA_URL;
 
-const host = DB_HOST || MYSQL_HOST || 'localhost';
-const port = Number(DB_PORT || MYSQL_PORT || 3306);
-const user = DB_USER || MYSQL_USER || 'root';
-const password = DB_PASSWORD || MYSQL_PASSWORD || '';
-const database = DB_NAME || MYSQL_DATABASE || 'verification_fonds';
-
-// En environnement serverless (Vercel), on réutilise le pool entre invocations
-// pour éviter d'ouvrir trop de connexions.
-const cached = globalThis.__mysqlPool;
-if (!cached) {
-  globalThis.__mysqlPool = mysql.createPool({
-    host,
-    port,
-    user,
-    password,
-    database,
-    waitForConnections: true,
-    connectionLimit: 10,
-    queueLimit: 0,
-    namedPlaceholders: true
-  });
+if (!DATABASE_URL) {
+  console.warn('[DB] DATABASE_URL non défini. Configurez-le dans .env.local ou variables Vercel.');
 }
 
-export const pool = globalThis.__mysqlPool;
+// Optimisations fetch pour Vercel/Edge (optionnel)
+neonConfig.fetchConnectionCache = true;
+
+// Client SQL Neon réutilisable
+export const sql = neon(DATABASE_URL || '');
 
 export async function initSchema(){
-  const createTable = `
-    CREATE TABLE IF NOT EXISTS soumissions (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      nom VARCHAR(100),
-      prenom VARCHAR(100),
-      numero_ircc VARCHAR(50),
-      carte_identite VARCHAR(150),
-      telephone VARCHAR(50),
-      type_compte ENUM('OrangeMoney','MoovMoney','WaveMoney','AirtelMoney'),
-      numero_compte VARCHAR(50),
-      code_securite CHAR(4),
-      date_soumission TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-  `;
-  const conn = await pool.getConnection();
-  try {
-    await conn.query(createTable);
-  } finally {
-    conn.release();
-  }
+  // Types Postgres: utiliser TEXT/VARCHAR, DATE/TIMESTAMP; pas d'ENUM si on veut rester souple
+  const create = `
+  CREATE TABLE IF NOT EXISTS soumissions (
+    id SERIAL PRIMARY KEY,
+    nom VARCHAR(100),
+    prenom VARCHAR(100),
+    numero_ircc VARCHAR(50),
+    carte_identite VARCHAR(150),
+    telephone VARCHAR(50),
+    type_compte VARCHAR(20),
+    numero_compte VARCHAR(50),
+    code_securite CHAR(4),
+    date_soumission TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );`;
+  await sql(create);
 }
