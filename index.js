@@ -1,11 +1,17 @@
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { pool, initSchema } from './db.js';
 
-dotenv.config();
+// Charger .env.local en priorité si présent, sinon .env
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const envLocalPath = path.resolve(__dirname, '.env.local');
+const envPath = fs.existsSync(envLocalPath) ? envLocalPath : path.resolve(__dirname, '.env');
+dotenv.config({ path: envPath });
 
 const app = express();
 app.use(express.json());
@@ -23,7 +29,7 @@ const SORT_WHITELIST = new Set(['date_soumission','nom','prenom','numero_ircc','
 function parseListQuery(q){
   const page = Math.max(1, parseInt(q.page||'1',10)||1);
   const pageSize = Math.min(1000, Math.max(1, parseInt(q.pageSize||'10',10)||10));
-  const sortKey = SORT_WHITELIST.has(q.sortKey) ? q.sortKey : 'createdAt';
+  const sortKey = SORT_WHITELIST.has(q.sortKey) ? q.sortKey : 'date_soumission';
   const sortDir = (q.sortDir==='asc'?'asc':'desc');
   const filter = {
     name: (q.q||'').trim().toLowerCase(),
@@ -115,8 +121,6 @@ app.delete('/api/submissions/:id', async (req, res) => {
 });
 
 // Servir les fichiers statiques du site
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 const siteRoot = path.resolve(__dirname, '..');
 app.use(express.static(siteRoot));
 
